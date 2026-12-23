@@ -2,6 +2,7 @@
 빈도 GLM × 심도 GLM → 순보험료 → 검증 A/E, 지급준비금(Chain Ladder).
 예시 데이터는 freMTPL2 구조를 흉내 낸 시뮬레이션이에요. HTML과 같은 난수열로 만들어 같은 자료를 재현해요.
 """
+import html
 import io
 import math
 import re
@@ -348,7 +349,7 @@ def rel_plot(tbl, lo, hi, weight_col, gray_cross=False):
     """한 변수의 상대도 점 그래프. 로그 눈금이고 1이 항상 보여요."""
     labels = [f"(기준) {l}" if b else l for l, b in zip(tbl["수준"], tbl["기준"])]
     cross = [(not b) and l_ <= 1 <= h_ for b, l_, h_ in zip(tbl["기준"], tbl[lo].fillna(1), tbl[hi].fillna(1))]
-    colors = ["#555555" if b else ("#AAAAAA" if (gray_cross and c) else "#1F77B4") for b, c in zip(tbl["기준"], cross)]
+    colors = ["#555555" if b else ("#AAAAAA" if (gray_cross and c) else GREEN) for b, c in zip(tbl["기준"], cross)]
     err_hi = (tbl[hi].fillna(tbl["배수"]) - tbl["배수"]).tolist()
     err_lo = (tbl["배수"] - tbl[lo].fillna(tbl["배수"])).tolist()
     hover = [
@@ -891,6 +892,90 @@ def simulate_cas(seed=19971231):
     return pd.DataFrame(rows, columns=columns).astype(str)
 
 
+# ---------------------------------------------------------------- 보고서 화면 부품
+GREEN, GREEN_SOFT = "#0c7a5c", "#9cc4b5"
+INDEX_COLORS = {"빈도 지수": "#3f6fc4", "심도 지수": "#c9731a", "손해원가 지수": GREEN}
+METHOD_COLORS = {"CL": GREEN, "BF": "#c9731a", "CC": "#3f6fc4"}
+CSS = """<style>
+[data-testid="stMainBlockContainer"] {max-width: 1216px; padding-top: 4.5rem;}
+[data-testid="stMain"] h1 {line-height: 1.35; word-break: keep-all; text-wrap: balance; padding-top: 1rem;}
+[data-testid="stMain"] .katex-display {padding-bottom: 0.4rem;}
+.rp-facts {margin: 0 !important; padding: 0 !important; width: 100%; border-top: 2px solid #17201c;}
+.rp-facts div {margin: 0 !important; display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid #d5dbd6;}
+.rp-facts dt {color: #4a5650;}
+.rp-facts dd {margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums;}
+.rp-wrap {overflow-x: auto;}
+.rp-table {width: 100%; border-collapse: collapse; border-top: 2px solid #17201c; font-variant-numeric: tabular-nums;}
+.rp-table th, .rp-table td {padding: 11px 8px; border-bottom: 1px solid #d5dbd6; text-align: right;}
+.rp-table thead th {font-size: 14px; font-weight: 600; color: #4a5650; border-bottom-color: #17201c; white-space: nowrap;}
+.rp-table tbody th {font-weight: 600; white-space: nowrap;}
+.rp-table .l {text-align: left;}
+.rp-bar {display: flex; align-items: center; gap: 12px; min-width: 200px; padding-left: 16px;}
+.rp-bar b {width: 48px; font-weight: 600;}
+.rp-track {position: relative; flex: 1; height: 14px;}
+.rp-fill {height: 14px; border-radius: 0 4px 4px 0;}
+.rp-one {position: absolute; top: -6px; height: 26px; border-left: 1px dashed #17201c;}
+</style>"""
+
+
+def report_head(box, headline, note, facts):
+    """탭 맨 위: 왼쪽은 결론 한 문장과 설명, 오른쪽은 핵심 수치예요."""
+    left, right = box.columns([2, 1.1], gap="large", vertical_alignment="bottom")
+    left.markdown(f"# {headline}")
+    left.markdown(note)
+    items = "".join(f"<div><dt>{html.escape(k)}</dt><dd>{html.escape(v)}</dd></div>" for k, v in facts)
+    right.html(f'<dl class="rp-facts">{items}</dl>')
+
+
+def report_table(rows, bar=None, left=()):
+    """가는 선으로 나눈 보고서 표. bar로 준 열은 막대와 1.00 점선을 함께 그려요. left는 왼쪽 정렬할 열이에요."""
+    rows = rows.to_dict("records") if isinstance(rows, pd.DataFrame) else rows
+    cols = list(rows[0])
+    digits = {c: max((len(str(r[c]).partition(".")[2]) for r in rows if isinstance(r[c], float)), default=0) for c in cols}
+
+    def show(c, x):  # 숫자는 열마다 소수 자릿수를 맞추고 천 단위 쉼표를 넣어요
+        if isinstance(x, float):
+            return f"{x:,.{digits[c]}f}" if math.isfinite(x) else "-"
+        return f"{x:,}" if isinstance(x, int) else str(x)
+
+    top = max([float(r[bar]) for r in rows if r[bar] != "-"] + [1.0]) if bar else 1.0
+    cls = {c: ' class="l"' if i == 0 or c in left else "" for i, c in enumerate(cols)}
+    body = []
+    for r in rows:
+        cells = []
+        for i, c in enumerate(cols):
+            text = html.escape(show(c, r[c]))
+            if c == bar and r[c] != "-":
+                x = float(r[c])
+                text = (
+                    f'<div class="rp-bar"><div class="rp-track"><div class="rp-fill" style="width:{x / top * 100:.1f}%;background:{GREEN if x > 1 else GREEN_SOFT}"></div>'
+                    f'<div class="rp-one" style="left:{100 / top:.1f}%"></div></div><b>{text}</b></div>'
+                )
+            cells.append(f'<th scope="row" class="l">{text}</th>' if i == 0 else f"<td{cls[c]}>{text}</td>")
+        body.append(f"<tr>{''.join(cells)}</tr>")
+    head = "".join(f'<th scope="col"{cls[c]}>{html.escape(str(c))}</th>' for c in cols)
+    st.html(f'<div class="rp-wrap"><table class="rp-table"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>')
+
+
+def level_name(var, level):
+    """결론 문장에 쓰는 등급 이름이에요 (예: 18–25 → 18–25세 운전자). 범위 가운데에서 줄이 바뀌지 않게 해요."""
+    level = level.replace("–", "\u2060–\u2060")
+    if var == "age":
+        return (level.replace(" 이상", "세 이상") if level.endswith("이상") else f"{level}세") + " 운전자"
+    return {"veh": f"차량 나이 {level}", "bm": f"보너스-말러스 {level}", "area": f"지역 밀도 {level}등급"}.get(var, f"지역 {level}")
+
+
+def rel_headline(tbl, var, what, lo, hi):
+    """상대도 표에서 가장 높은 등급을 골라 결론 문장과 설명을 만들어요."""
+    base = level_name(var, BASE[var])
+    top = tbl.loc[tbl["배수"].idxmax()]
+    if top["기준"]:
+        return f"{what}가 가장 높은 등급은 기준인 {base}예요", "다른 등급은 모두 기준보다 낮게 나왔어요."
+    sure = not top[lo] <= 1 <= top[hi]
+    note = f"기준은 {base}이고, 95% 구간은 {top[lo]:.3f} – {top[hi]:.3f}이에요. " + ("구간이 1을 지나지 않아요." if sure else "구간이 1을 지나서 차이가 확실하지 않아요.")
+    return f"{level_name(var, top['수준'])}의 {what}는 기준의 :green[{top['배수']:.2f}배]예요", note
+
+
 def pct(x, digits=1):
     return "-" if x is None else f"{x:+.{digits}%}"
 
@@ -900,7 +985,8 @@ def money(x):
 
 
 def reserve_tab():
-    st.subheader("지급준비금 · IBNR")
+    head = st.container()
+    st.subheader("자료와 평가 기준")
     st.caption("CAS Loss Reserving Database와 같은 열 구조의 파일을 쓰고, 회사와 평가연도를 골라 진전삼각형을 만들어요.")
     up = st.file_uploader("삼각형 CSV 올리기 (없으면 가상 회사 6곳 예시)", type="csv", key="res_file")
     st.caption("필수 열: GRCODE, AccidentYear, DevelopmentYear, DevelopmentLag, IncurLoss_종목, CumPaidLoss_종목, BulkLoss_종목, EarnedPremNet_종목 (종목 예: B). 한 행 = 회사·사고연도·진전연수 한 칸이에요.")
@@ -928,7 +1014,7 @@ def reserve_tab():
         else:
             st.error("읽을 수 있는 행이 없어요.")
         return
-    st.info(f"{source} · {data['nRows']:,}행 · 회사 {data['nCompanies']}곳 · 사고연도 {int(data['ayRange'][0])}–{int(data['ayRange'][1])} · 숫자가 아닌 행 {data['bad']}개 · 진전연수 불일치 {data['lagMismatch']}개")
+    st.caption(f"{source} · {data['nRows']:,}행 · 회사 {data['nCompanies']}곳 · 사고연도 {int(data['ayRange'][0])}–{int(data['ayRange'][1])} · 숫자가 아닌 행 {data['bad']}개 · 진전연수 불일치 {data['lagMismatch']}개")
 
     basis = c2.selectbox("손해액 기준", list(BASES), format_func=BASES.get, key="res_basis")
     years = list(range(int(data["ayRange"][0]) + 2, int(data["dyRange"][1]) + 1)) or [int(data["dyRange"][1])]
@@ -952,10 +1038,10 @@ def reserve_tab():
     ay_labels = [str(int(a)) for a in T["ays"]]
     lag_labels = [str(j + 1) for j in range(n)]
 
-    st.markdown("#### 진전삼각형")
+    st.markdown("### 진전삼각형")
     st.dataframe(pd.DataFrame(T["upper"], index=ay_labels, columns=lag_labels), width="stretch")
 
-    st.markdown("#### 진전계수와 LDF 선택")
+    st.markdown("### 진전계수와 LDF 선택")
     F = ata(T)
     st.dataframe(pd.DataFrame(F, index=ay_labels, columns=[f"{j + 1}-{j + 2}" for j in range(n - 1)]).round(4), width="stretch")
     c1, c2, c3 = st.columns(3)
@@ -968,7 +1054,7 @@ def reserve_tab():
     st.dataframe(pd.DataFrame(matrix, index=[f"{j + 1}-{j + 2}" for j in range(n - 1)]).rename(columns=METHODS).T.round(4), width="stretch")
     sel = [x if is_num(x) else 1.0 for x in matrix[method]]
 
-    st.markdown("#### 꼬리계수")
+    st.markdown("### 꼬리계수")
     c1, c2, c3 = st.columns(3)
     tail_mode = c1.selectbox("꼬리", ["none", "manual", "exp", "invpow"], format_func={"none": "없음 (1.0)", "manual": "직접 입력", "exp": "지수 감쇠 적합", "invpow": "역멱 적합"}.get, key="res_tail")
     tail = 1.0
@@ -984,7 +1070,7 @@ def reserve_tab():
             st.warning(fit["msg"] + " 꼬리 1.0으로 계산해요.")
     cdf = cdfs(sel, tail)
 
-    st.markdown("#### 기대손해율 (BF · Cape Cod)")
+    st.markdown("### 기대손해율 (BF · Cape Cod)")
     c1, c2, c3 = st.columns(3)
     elr_mode = c1.selectbox("BF 기대손해율", ["manual", "mature", "cc"], format_func={"manual": "직접 입력", "mature": "성숙 사고연도 평균 (진전율 90% 이상)", "cc": "Cape Cod 값 사용"}.get, key="res_elr_mode")
     elr = c2.number_input("기대손해율", 0.0, 3.0, 0.70, 0.01, key="res_elr", disabled=elr_mode != "manual")
@@ -993,7 +1079,7 @@ def reserve_tab():
     R0 = reserve(T, cdfs(sel, 1.0), elr, elr_mode, decay)
     tt = R["totals"]
 
-    st.markdown("#### 결과 비교")
+    st.markdown("### 결과 비교")
     a, b, c = st.columns(3)
     for col, key, name in ((a, "CL", "Chain Ladder"), (b, "BF", "Bornhuetter-Ferguson"), (c, "CC", "Cape Cod")):
         col.metric(f"{name} IBNR", money(tt[key]["ibnr"]) if tt[key] else "-")
@@ -1010,11 +1096,11 @@ def reserve_tab():
             row[f"{key} IBNR"] = round(r[key]["ibnr"]) if r[key] else None
         rows.append(row)
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
-    fig = go.Figure([go.Bar(x=ay_labels, y=[r[k]["ibnr"] if r[k] else None for r in R["rows"]], name=k) for k in ("CL", "BF", "CC")])
-    fig.update_layout(barmode="group", height=300, yaxis_title="IBNR", xaxis_title="사고연도", margin=dict(t=20))
+    fig = go.Figure([go.Bar(x=ay_labels, y=[r[k]["ibnr"] if r[k] else None for r in R["rows"]], name=k, marker_color=METHOD_COLORS[k]) for k in ("CL", "BF", "CC")])
+    fig.update_layout(barmode="group", height=300, yaxis_title="IBNR", xaxis_title="사고연도", margin=dict(t=40), legend=dict(orientation="h", y=1.12))
     st.plotly_chart(fig)
 
-    st.markdown("#### 사후검증")
+    st.markdown("### 사후검증")
     no_tail = st.checkbox("꼬리를 빼고 평가연도 삼각형 끝 진전연수와 비교", True, key="res_bt_tail")
     bt = backtest(T, R0 if no_tail else R, no_tail)
     if bt["nAY"] == 0:
@@ -1036,23 +1122,30 @@ def reserve_tab():
         st.dataframe(pd.DataFrame(detail), width="stretch", hide_index=True)
         st.caption("실제 IBNR이나 미지급액이 최종의 1% 미만이면 오차율이 의미 없어 '-'로 표시해요.")
 
-    st.markdown("#### 평가연도를 바꿔 가며 반복 사후검증")
+    st.markdown("### 평가연도를 바꿔 가며 반복 사후검증")
     all_years = list(range(int(data["ayRange"][0]) + 3, int(data["dyRange"][1]) + 1))
     mb = multi_backtest(data, grcode, basis, method, recent_n, elr, elr_mode, decay, all_years)
     if mb:
         st.dataframe(pd.DataFrame([{"평가연도": x["year"], "사고연도 수": x["n"], **{f"{k} IBNR 오차": pct(x[k]["ibnrErr"]) if x[k] else "-" for k in ("CL", "BF", "CC")}, **{f"{k} 최종 오차": pct(x[k]["err"]) if x[k] else "-" for k in ("CL", "BF", "CC")}} for x in mb]), width="stretch", hide_index=True)
         st.caption("꼬리 1.0, 제외 없음으로 해마다 다시 계산해요. 판단을 나중에 바꾼 효과는 들어 있지 않아요.")
 
-    st.markdown("#### Mack 표준오차")
+    st.markdown("### Mack 표준오차")
     st.caption("Mack(1993) · 가중평균 전체 LDF · 제외 없음 · 꼬리 1.0 기준이라, 위에서 고른 LDF와 꼬리는 반영되지 않아요.")
     M = mack(T)
+    others = " · ".join(f"{name} {money(tt[k]['ibnr'])}" for k, name in (("BF", "Bornhuetter-Ferguson"), ("CC", "Cape Cod")) if tt[k])
+    report_head(
+        head,
+        f"Chain Ladder로 계산한 IBNR은 :green[{money(tt['CL']['ibnr'])}]이에요" if tt["CL"] else "Chain Ladder IBNR을 계산하지 못했어요",
+        f"{'전체 합산' if grcode == 'ALL' else co_names[grcode]}, 평가연도 {eval_year} 기준이에요. " + (f"다른 방법으로는 {others}이에요." if others else ""),
+        [("Chain Ladder 최종손해액", money(tt["CL"]["ult"]) if tt["CL"] else "-"), ("Mack 표준오차", money(M["total"]["se"])), ("Mack 변동계수(CV)", f"{M['total']['cv']:.1%}" if M["total"]["cv"] is not None else "-")],
+    )
     a, b, c = st.columns(3)
     a.metric("IBNR", money(M["total"]["ibnr"]))
     b.metric("표준오차", money(M["total"]["se"]))
     c.metric("변동계수(CV)", f"{M['total']['cv']:.1%}" if M["total"]["cv"] is not None else "-")
     st.dataframe(pd.DataFrame([{"사고연도": int(r["ay"]), "최종": money(r["ult"]), "IBNR": money(r["ibnr"]), "표준오차": money(r["se"]), "CV": f"{r['cv']:.1%}" if r["cv"] is not None else "-"} for r in M["rows"]]), width="stretch", hide_index=True)
 
-    st.markdown("#### 검산과 테스트")
+    st.markdown("### 검산과 테스트")
     checks = check_ex5()
     passed = sum(1 for x in checks if x["결과"] == "일치")
     raa_ibnr, raa_se = raa_benchmark()
@@ -1065,8 +1158,8 @@ def reserve_tab():
 
 
 # ---------------------------------------------------------------- 화면
-st.caption("보험 계리 팩 · 담당: 수학과 A · 팀장")
-st.title("요율 산출(빈도·심도 GLM)과 지급준비금(IBNR) 산출")
+st.html(CSS)
+st.caption("보험 계리 · 요율 산출(빈도·심도 GLM)과 지급준비금(IBNR) · 담당: 수학과 A · 팀장")
 
 with st.expander("데이터 올리기 (선택): 빈도 CSV와 심도 CSV를 IDpol로 연결"):
     st.caption("빈도: IDpol, ClaimNb, Exposure, Area, VehAge, DrivAge, BonusMalus · 심도: IDpol, ClaimAmount")
@@ -1088,7 +1181,7 @@ if up_f and up_s:
         st.error(f"올린 자료를 쓸 수 없어 예시 데이터를 보여 줘요. {e}")
     except Exception as e:
         st.error(f"올린 자료로 모형을 계산하지 못해 예시 데이터를 보여 줘요. ({type(e).__name__}: {str(e)[:200]})")
-st.info(f"지금 보는 자료: {source} · 계약 {len(freq):,}건, 청구 금액 {len(sev):,}건")
+st.caption(f"지금 보는 자료: {source} · 계약 {len(freq):,}건, 청구 금액 {len(sev):,}건")
 
 if M is None:
     M = fit_all(freq, sev)
@@ -1097,21 +1190,15 @@ df, train, valid = M["df"], M["train"], M["valid"]
 t_exp, t_freq, t_sev, t_pp, t_val, t_excel, t_res = st.tabs(["경험통계", "빈도 GLM", "심도 GLM", "순보험료", "검증 · A/E · 신뢰도", "엑셀 재현판", "지급준비금(IBNR)"])
 
 with t_exp:
-    a, b, c, d = st.columns(4)
-    a.metric("계약 수", f"{len(df):,}")
-    b.metric("관측 빈도 (금액 기록 기준)", f"{df['nAmt'].sum() / df['Exposure'].sum():.4f} 건/년")
-    c.metric("관측 심도", f"€{df['S'].sum() / max(df['nAmt'].sum(), 1):,.0f}")
-    d.metric("고액 청구(€50,000 이상)", f"{(sev['ClaimAmount'] >= 50000).sum():,}건")
+    head = st.container()
     orphan = (~sev["IDpol"].isin(freq["IDpol"])).sum()
     no_amt = ((df["ClaimNb"] > 0) & (df["nAmt"] == 0)).sum()
-    st.caption(f"자료 점검: 빈도 표에 없는 청구 {orphan:,}건 · 청구건수는 있지만 금액이 없는 계약 {no_amt:,}건")
-    st.subheader("카테고리별 빈도와 심도")
-    st.caption("같은 카테고리를 빈도와 심도로 나란히 봐요 · 전체 값 = 1.00 (지수) 또는 점선 (실제 값)")
     cat_label = dict(LABEL)
     if "region" in df.columns:
         cat_label["region"] = "지역(Region)"
-    key = st.radio("카테고리", list(cat_label), format_func=cat_label.get, horizontal=True, key="exp_var")
-    view = st.radio("보기", ["지수로 보기", "실제 값으로 보기"], horizontal=True, key="exp_view")
+    left, right = st.columns([3, 1], vertical_alignment="bottom")
+    key = right.selectbox("카테고리", list(cat_label), format_func=cat_label.get, key="exp_var")
+    left.subheader(f"{cat_label[key]}별 빈도와 심도")
     g = df.groupby(key).agg(노출=("Exposure", "sum"), 청구건수=("nAmt", "sum"), 금액=("S", "sum"))
     g = g.reindex([x for x in LEVELS[key] if x in g.index]) if key in LEVELS else g.sort_values("노출", ascending=False)
     tot_f, tot_s = df["nAmt"].sum() / df["Exposure"].sum(), df["S"].sum() / df["nAmt"].sum()
@@ -1122,25 +1209,15 @@ with t_exp:
     g["손해원가 지수"] = (g["금액"] / g["노출"]) / (df["S"].sum() / df["Exposure"].sum())  # 청구가 있으면 빈도 지수 × 심도 지수와 같아요
     cats = [str(c) for c in g.index]
     no_claim = [c for c, n in zip(cats, g["청구건수"]) if n == 0]
-    if view == "지수로 보기":
-        fig = go.Figure([go.Bar(x=cats, y=g[col], name=col) for col in ("빈도 지수", "심도 지수", "손해원가 지수")])
-        fig.add_hline(y=1, line_dash="dash", annotation_text="전체 = 1.00")
-        for c in no_claim:
-            fig.add_annotation(x=c, y=0.05, text="청구 없음 · 산출 불가", showarrow=False, textangle=-90, yanchor="bottom")
-        fig.update_layout(barmode="group", height=360, yaxis_title="전체 대비 지수", margin=dict(t=20))
-        st.plotly_chart(fig)
-        st.caption("손해원가 지수 = 빈도 지수 × 심도 지수예요. 빈도와 심도가 서로 반대로 움직이는 카테고리를 한눈에 볼 수 있어요.")
-    else:
-        fig = make_subplots(rows=1, cols=2, shared_yaxes=True, subplot_titles=("빈도 (건/계약년)", "심도 (€/청구)"), horizontal_spacing=0.06)
-        fig.add_bar(y=cats, x=g["빈도"], orientation="h", name="빈도", row=1, col=1)
-        fig.add_bar(y=cats, x=g["심도"], orientation="h", name="심도", row=1, col=2)
-        fig.add_vline(x=tot_f, line_dash="dash", row=1, col=1, annotation_text=f"전체 {tot_f:.4f}")
-        fig.add_vline(x=tot_s, line_dash="dash", row=1, col=2, annotation_text=f"전체 €{tot_s:,.0f}")
-        for c in no_claim:
-            fig.add_annotation(x=0, y=c, xref="x2", yref="y2", text="청구 없음 · 산출 불가", showarrow=False, xanchor="left")
-        fig.update_yaxes(autorange="reversed")
-        fig.update_layout(height=34 * len(cats) + 120, showlegend=False, margin=dict(t=40))
-        st.plotly_chart(fig)
+    seen = g[g["청구건수"] > 0]
+    hi_k, lo_k = seen["손해원가 지수"].idxmax(), seen["손해원가 지수"].idxmin()
+    hi, lo = seen.loc[hi_k], seen.loc[lo_k]
+    report_head(
+        head,
+        f"{level_name(key, str(hi_k))}의 손해원가는 전체 평균의 :green[{hi['손해원가 지수']:.2f}배]예요",
+        f"빈도 지수 {hi['빈도 지수']:.3f}, 심도 지수 {hi['심도 지수']:.3f}를 곱한 값이고 청구 {int(hi['청구건수']):,}건으로 계산했어요. 가장 낮은 등급은 {level_name(key, str(lo_k))}, {lo['손해원가 지수']:.2f}배예요.",
+        [("계약 수", f"{len(df):,}건"), ("관측 빈도 (금액 기록 기준)", f"{tot_f:.4f} 건/년"), ("관측 심도", f"€{tot_s:,.0f}"), ("고액 청구 (€50,000 이상)", f"{(sev['ClaimAmount'] >= 50000).sum():,}건")],
+    )
     show = pd.DataFrame({
         "카테고리": cats,
         "노출(계약년)": [f"{v:,.1f}" for v in g["노출"]],
@@ -1151,70 +1228,102 @@ with t_exp:
         "심도 지수": ["-" if pd.isna(v) else f"{v:.3f}" for v in g["심도 지수"]],
         "손해원가 지수": [f"{v:.3f}" for v in g["손해원가 지수"]],
     })
-    st.dataframe(show, width="stretch", hide_index=True)
+    report_table(show, bar="손해원가 지수")
+    st.caption("점선은 전체 평균 1.00이고, 진한 막대는 평균보다 높은 등급이에요. 손해원가 지수 = 빈도 지수 × 심도 지수.")
+    st.subheader("그래프로 비교")
+    view = st.radio("보기", ["지수로 보기", "실제 값으로 보기"], horizontal=True, key="exp_view", label_visibility="collapsed")
+    if view == "지수로 보기":
+        fig = go.Figure([go.Bar(x=cats, y=g[col], name=col, marker_color=INDEX_COLORS[col]) for col in ("빈도 지수", "심도 지수", "손해원가 지수")])
+        fig.add_hline(y=1, line_dash="dash", annotation_text="전체 = 1.00")
+        for c in no_claim:
+            fig.add_annotation(x=c, y=0.05, text="청구 없음 · 산출 불가", showarrow=False, textangle=-90, yanchor="bottom")
+        fig.update_layout(barmode="group", height=360, yaxis_title="전체 대비 지수", margin=dict(t=40), legend=dict(orientation="h", y=1.12))
+        st.plotly_chart(fig)
+        st.caption("빈도와 심도가 서로 반대로 움직이는 카테고리를 한눈에 볼 수 있어요.")
+    else:
+        fig = make_subplots(rows=1, cols=2, shared_yaxes=True, subplot_titles=("빈도 (건/계약년)", "심도 (€/청구)"), horizontal_spacing=0.06)
+        fig.add_bar(y=cats, x=g["빈도"], orientation="h", name="빈도", marker_color=INDEX_COLORS["빈도 지수"], row=1, col=1)
+        fig.add_bar(y=cats, x=g["심도"], orientation="h", name="심도", marker_color=INDEX_COLORS["심도 지수"], row=1, col=2)
+        fig.add_vline(x=tot_f, line_dash="dash", row=1, col=1, annotation_text=f"전체 {tot_f:.4f}")
+        fig.add_vline(x=tot_s, line_dash="dash", row=1, col=2, annotation_text=f"전체 €{tot_s:,.0f}")
+        for c in no_claim:
+            fig.add_annotation(x=0, y=c, xref="x2", yref="y2", text="청구 없음 · 산출 불가", showarrow=False, xanchor="left")
+        fig.update_yaxes(autorange="reversed")
+        fig.update_layout(height=34 * len(cats) + 120, showlegend=False, margin=dict(t=40))
+        st.plotly_chart(fig)
+    st.caption(f"자료 점검: 빈도 표에 없는 청구 {orphan:,}건 · 청구건수는 있지만 금액이 없는 계약 {no_amt:,}건")
     csv = g.reset_index().rename(columns={key: "카테고리"})
     csv["비고"] = np.where(csv["청구건수"] == 0, "청구 없음 · 심도 산출 불가", "")
     st.download_button("카테고리별 빈도·심도 CSV 내려받기", csv.to_csv(index=False).encode("utf-8-sig"), f"experience_{key}.csv", "text/csv")
 
 with t_freq:
+    head = st.container()
     st.subheader("포아송 빈도 GLM 상대도")
-    st.latex(r"\log \lambda_i = \log t_i + \beta_0 + \sum_k \beta_k x_{ik}")
-    st.metric("과산포 φ (피어슨)", f"{M['phi']:.3f}")
     f_var = var_buttons("freq_var")
     f_w = {v: train.groupby(v)["Exposure"].sum() for v in VARS}
     f_tbl = rel_one(M["f"], f_var, f_w[f_var], 1.0, M["phi"])
+    report_head(head, *rel_headline(f_tbl, f_var, "빈도", "준하한", "준상한"), [("과산포 φ (피어슨)", f"{M['phi']:.3f}"), ("학습 계약", f"{len(train):,}건"), ("학습 노출", f"{train['Exposure'].sum():,.0f}계약년")])
     st.caption(f"기준: {BASE[f_var]} · 학습 노출 {f_w[f_var].get(BASE[f_var], 0):,.0f}계약년 · 그래프 구간은 √φ배 넓힌 준포아송 95% 구간")
     st.plotly_chart(rel_plot(f_tbl, "준하한", "준상한", "학습 노출(계약년)"))
-    st.dataframe(rel_display(f_tbl, "학습 노출(계약년)", quasi=True), width="stretch", hide_index=True)
+    report_table(rel_display(f_tbl, "학습 노출(계약년)", quasi=True))
     st.caption("준포아송 구간은 분산만 √φ배 키운 구간이고 음이항과 같은 모형은 아니에요. 구간이 1을 지나면 차이가 확실하지 않아요.")
+    st.latex(r"\log \lambda_i = \log t_i + \beta_0 + \sum_k \beta_k x_{ik}")
     st.download_button("빈도 상대도 CSV 내려받기 (변수 전체)", rel_csv(M["f"], f_w, "학습 노출(계약년)", 1.0, M["phi"]), "frequency_relativities.csv", "text/csv")
 
 with t_sev:
+    head = st.container()
     st.subheader("감마 심도 GLM 상대도")
     s_var = var_buttons("sev_var")
     sv_train = train[train["nAmt"] > 0]
     s_w = {v: sv_train.groupby(v)["nAmt"].sum() for v in VARS}
     s_scale = M["phi_s"] / float(M["s"].scale)
     s_tbl = rel_one(M["s"], s_var, s_w[s_var], s_scale)
+    report_head(head, *rel_headline(s_tbl, s_var, "심도", "하한", "상한"), [("분산 모수 φ", f"{M['phi_s']:.3f}"), ("금액이 있는 학습 계약", f"{M['nSev']:,}건"), ("학습 청구", f"{sv_train['nAmt'].sum():,.0f}건")])
     st.caption(f"기준: {BASE[s_var]} · 청구 {s_w[s_var].get(BASE[s_var], 0):,.0f}건 · 금액이 있는 학습 계약 {M['nSev']:,}건 · 계약별 평균 금액을 건수로 가중")
     st.plotly_chart(rel_plot(s_tbl, "하한", "상한", "청구 건수(가중치)", gray_cross=True))
-    st.dataframe(rel_display(s_tbl, "청구 건수(가중치)", quasi=False), width="stretch", hide_index=True)
+    report_table(rel_display(s_tbl, "청구 건수(가중치)", quasi=False))
     st.caption("95% 구간은 분산 모수 φ를 반영했어요. 회색 점은 구간이 1을 지나서 차이가 확실하지 않은 수준이에요. 심도는 빈도보다 구간이 훨씬 넓어요.")
     st.download_button("심도 상대도 CSV 내려받기 (변수 전체)", rel_csv(M["s"], s_w, "청구 건수(가중치)", s_scale), "severity_relativities.csv", "text/csv")
 
 with t_pp:
-    st.subheader("계약 하나의 순보험료")
+    head = st.container()
+    st.subheader("계약 조건")
     cols = st.columns(4)
     pick = {k: cols[i].selectbox(LABEL[k], {"age": AGE, "veh": VEH, "bm": BM, "area": AREA}[k], index={"age": AGE, "veh": VEH, "bm": BM, "area": AREA}[k].index(BASE[k])) for i, k in enumerate(BASE)}
     x = pd.DataFrame([pick])
     lam = float(M["f"].predict(x, offset=np.zeros(1)).iloc[0])
     mu = float(M["s"].predict(x).iloc[0])
-    a, b, c = st.columns(3)
-    a.metric("예상 빈도 λ", f"{lam:.4f} 건/년")
-    b.metric("예상 심도 μ", f"€{mu:,.0f}")
-    c.metric("순보험료 λ × μ", f"€{lam * mu:,.1f}/계약년")
     pp_total = (train["Exposure"] * train["rate"] * train["mu"]).sum()
-    st.metric("학습자료 평균 순보험료", f"€{pp_total / train['Exposure'].sum():,.1f}/계약년")
+    pp_mean = pp_total / train["Exposure"].sum()
+    report_head(
+        head,
+        f"이 계약의 순보험료는 1년에 :green[€{lam * mu:,.1f}]이에요",
+        f"예상 빈도와 예상 심도를 곱한 값이고, 학습자료 평균의 {lam * mu / pp_mean:.2f}배예요. 아래에서 계약 조건을 바꿔 보세요.",
+        [("예상 빈도 λ", f"{lam:.4f} 건/년"), ("예상 심도 μ", f"€{mu:,.0f}"), ("순보험료 λ × μ", f"€{lam * mu:,.1f}/계약년"), ("학습자료 평균 순보험료", f"€{pp_mean:,.1f}/계약년")],
+    )
     st.caption("빈도와 심도가 서로 독립이라는 가정 아래 곱해요. 사업비·이익은 들어 있지 않아요.")
     st.subheader("요인별 배수: 빈도 × 심도 = 순보험료")
     p_var = var_buttons("pp_var")
     pf = rel_one(M["f"], p_var, {}).set_index("수준")["배수"]
     ps = rel_one(M["s"], p_var, {}).set_index("수준")["배수"]
     st.caption(f"각 GLM의 기준 수준({BASE[p_var]}) 대비 · 다른 요인은 고정")
-    st.dataframe(
+    report_table(
         pd.DataFrame([{"수준": f"(기준) {lv}" if lv == BASE[p_var] else lv, "빈도 배수": f"{pf[lv]:.3f}", "심도 배수": f"{ps[lv]:.3f}", "순보험료 배수": f"{pf[lv] * ps[lv]:.3f}"} for lv in pf.index if lv in ps.index]),
-        width="stretch", hide_index=True,
+        bar="순보험료 배수",
     )
 
 with t_val:
-    st.subheader("검증자료 A/E")
     v = valid.copy()
     v["lam"] = v["Exposure"] * v["rate"]
     v["pure"] = v["lam"] * v["mu"]
-    a, b, c = st.columns(3)
-    a.metric("검증 계약", f"{len(v):,}건 (25%)")
-    b.metric("A/E 건수", f"{v['nAmt'].sum() / v['lam'].sum():.3f}")
-    c.metric("A/E 금액", f"{v['S'].sum() / v['pure'].sum():.3f}")
+    ae_n, ae_s = v["nAmt"].sum() / v["lam"].sum(), v["S"].sum() / v["pure"].sum()
+    report_head(
+        st.container(),
+        f"검증자료의 실제 청구 건수는 예상의 :green[{ae_n:.3f}배]예요",
+        f"모형을 만들 때 쓰지 않은 계약으로 확인했어요. 금액 기준으로는 {ae_s:.3f}배예요. 1에 가까울수록 예상과 실제가 비슷해요.",
+        [("검증 계약", f"{len(v):,}건 ({len(v) / len(df):.0%})"), ("A/E 건수", f"{ae_n:.3f}"), ("A/E 금액", f"{ae_s:.3f}")],
+    )
+    st.subheader("카테고리별 A/E와 신뢰도")
     group_label = dict(LABEL)
     if "region" in v.columns:
         group_label["region"] = "지역(Region)"
@@ -1227,20 +1336,20 @@ with t_val:
     if vg_bs["VHM"] <= 0:
         st.caption("VHM이 0 이하면 모형이 카테고리 차이를 이미 설명한다는 뜻이라 Z = 0이에요.")
     st.latex(r"Z=\frac{\text{예상 건수}}{\text{예상 건수}+k},\quad \text{가중 A/E}=Z\times A/E+(1-Z)")
-    st.dataframe(
+    report_table(
         pd.DataFrame([{group_label[key2]: o["key"], "계약": o["policies"], "노출": round(o["expo"], 1), "실제 건수": o["claims"], "예상 건수": round(o["E"], 1), "A/E 건수": round(o["aeN"], 3), "A/E 금액": round(o["aeS"], 3), "Z": round(o["Z"], 3), "가중 A/E 건수": round(o["credAE"], 3), "우연일 확률": round(o["pUp"] if o["credAE"] >= 1 else o["pDown"], 4), "판정": o["flag"]} for o in vg_rows]),
-        width="stretch", hide_index=True,
     )
-    st.plotly_chart(go.Figure(go.Bar(x=[o["key"] for o in vg_rows], y=[o["aeN"] for o in vg_rows], name="A/E 건수")).add_scatter(x=[o["key"] for o in vg_rows], y=[o["credAE"] for o in vg_rows], mode="markers", name="가중 A/E 건수").add_hline(y=1, line_dash="dash").update_layout(height=320, margin=dict(t=20)))
+    st.plotly_chart(go.Figure(go.Bar(x=[o["key"] for o in vg_rows], y=[o["aeN"] for o in vg_rows], name="A/E 건수", marker_color=GREEN_SOFT)).add_scatter(x=[o["key"] for o in vg_rows], y=[o["credAE"] for o in vg_rows], mode="markers", name="가중 A/E 건수", marker=dict(size=11, color=GREEN)).add_hline(y=1, line_dash="dash").update_layout(height=320, margin=dict(t=40), legend=dict(orientation="h", y=1.12)))
     st.caption("판정: 가중 A/E 건수 ≥ 1.05이고 포아송 단측 p < 0.05면 높음, ≤ 0.95이고 반대쪽 p < 0.05면 낮음, Z < 0.3이면 자료 부족이에요. A/E가 1보다 크다는 것만으로 구조적 악화나 보험료 인상 필요를 확정하지 않아요.")
     st.subheader("신뢰도 검산 예제: 카테고리 3개")
     ex_bs, ex_rows = cred_example()
-    st.dataframe(pd.DataFrame(ex_rows), width="stretch", hide_index=True)
+    report_table(ex_rows)
     ex_ok = abs(ex_bs["EPV"] - 0.359) < 0.0005 + 1e-9 and abs(ex_bs["VHM"] - 0.335) < 0.0005 + 1e-9 and abs(ex_bs["k"] - 1.07) < 0.005 + 1e-9
     st.caption(("검산값과 일치" if ex_ok else "검산값과 다름") + f": EPV {ex_bs['EPV']:.3f} · VHM {ex_bs['VHM']:.3f} · k {ex_bs['k']:.2f} (기대값 0.359 · 0.335 · 1.07)")
 
 with t_excel:
-    st.subheader("엑셀 재현판")
+    head = st.container()
+    st.subheader("엑셀 수식")
     st.caption("아래 CSV를 엑셀에 붙이고 같은 표를 수식으로 다시 만들어 앱 값과 대조해요. 2행 = 검증자료 첫 카테고리예요.")
     xl_key = "region" if "region" in v.columns else "age"
     xl_col = "Region" if xl_key == "region" else "Group"
@@ -1256,7 +1365,7 @@ with t_excel:
         st.download_button("계약별 예측 CSV 내려받기", made[2], "policy_predictions.csv", "text/csv")
     xl_rows, xl_bs = val_groups(v, xl_key)
     r0 = xl_rows[0]
-    st.dataframe(
+    report_table(
         pd.DataFrame(
             [
                 ["A 카테고리", "(카테고리 이름)", str(r0["key"])],
@@ -1272,17 +1381,24 @@ with t_excel:
             ],
             columns=["열", "엑셀 수식", "앱 값"],
         ),
-        width="stretch", hide_index=True,
+        left=("엑셀 수식",),
     )
     st.caption(f"PredCount = Exposure × lambda, PredLoss = PredCount × mu. k = {xl_bs['k']:,.1f}" if math.isfinite(xl_bs["k"]) else "VHM이 0 이하라 k = ∞, Z = 0이에요.")
-    st.markdown("**처음 10개 카테고리를 CSV 값으로 다시 계산해 앱 값과 대조**")
+    st.subheader("CSV 값으로 다시 계산해 앱 값과 대조")
     xl_val = xl[xl["Split"] == "검증"]
     compare = []
     for o in xl_rows[:10]:
         part = xl_val[xl_val[xl_col] == o["key"]]
         same = abs(part["N"].sum() / part["PredCount"].sum() - o["aeN"]) < 1e-9 and abs(part["ClaimTotal"].sum() / part["PredLoss"].sum() - o["aeS"]) < 1e-9
         compare.append({"카테고리": o["key"], "CSV A/E 건수": round(part["N"].sum() / part["PredCount"].sum(), 4), "앱 A/E 건수": round(o["aeN"], 4), "CSV A/E 금액": round(part["ClaimTotal"].sum() / part["PredLoss"].sum(), 4), "앱 A/E 금액": round(o["aeS"], 4), "결과": "일치" if same else "다름"})
-    st.dataframe(pd.DataFrame(compare), width="stretch", hide_index=True)
+    report_table(compare)
+    n_same = sum(o["결과"] == "일치" for o in compare)
+    report_head(
+        head,
+        f"CSV로 다시 계산한 카테고리 {len(compare)}개가 :green[모두 일치]해요" if n_same == len(compare) else f"CSV로 다시 계산한 카테고리 {len(compare)}개 중 {len(compare) - n_same}개가 달라요",
+        "계약별 예측 CSV에서 A/E를 다시 계산해 앱 값과 대조했어요. 같은 계산을 엑셀 수식으로도 확인할 수 있어요.",
+        [("일치", f"{n_same} / {len(compare)}"), ("CSV 행 수", f"{len(xl):,}행"), ("신뢰도 k", f"{xl_bs['k']:,.1f}" if math.isfinite(xl_bs["k"]) else "∞")],
+    )
 
 with t_res:
     reserve_tab()

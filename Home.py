@@ -1,4 +1,4 @@
-"""VibeData AI 홈 화면 + 왼쪽 메뉴 구성 (담당 미정: 11/4 회의에서 지정)"""
+"""VibeData AI 홈 화면 + 위쪽 메뉴 구성 (담당 미정: 11/4 회의에서 지정)"""
 import json
 from pathlib import Path
 
@@ -74,16 +74,16 @@ def home():
     )
 
 
-# 왼쪽 메뉴: 홈 / 분야별 분석 3개 / 도구(엔진 실험실)를 묶음으로 나눠요
+# 위쪽 메뉴: 홈 / 분야별 분석 3개 / 엔진 실험실
+st.logo(str(ROOT / "assets" / "logo.svg"), size="large")
 nav = st.navigation(
-    {
-        "": [st.Page(home, title="Home", default=True)],
-        "분야별 분석": [
-            st.Page("pages/1_제조PHM.py"),
-            st.Page("pages/2_보험계리.py"),
-            st.Page("pages/3_헬스케어.py"),
-        ],
-        "도구": [st.Page("pages/4_엔진실험실.py")],
-    }
+    [
+        st.Page(home, title="Home", default=True),
+        st.Page("pages/1_제조PHM.py"),
+        st.Page("pages/2_보험계리.py"),
+        st.Page("pages/3_헬스케어.py"),
+        st.Page("pages/4_엔진실험실.py"),
+    ],
+    position="top",
 )
 nav.run()
